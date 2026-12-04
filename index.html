@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>暗殺ギルド — 富豪暗殺ボードゲーム</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@500;700;800&family=Zen+Kaku+Gothic+New:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- タイトル -->
+<section id="title">
+  <div id="skyline"></div>
+  <div class="title-inner">
+    <div class="logo">
+      <div class="logo-sub">LONDON, ANNO DOMINI MCCCXL</div>
+      <h1>暗殺ギルド</h1>
+      <div class="logo-en">THE ASSASSINS' GUILD</div>
+      <p class="tagline">霧の都ロンドン。富豪の命を狙う暗殺者たちと、<br>金で雇った護衛で迎え撃つ富豪。痕跡を残せば、狩られるのは己だ。</p>
+    </div>
+    <div id="title-cast"></div>
+    <div class="setup">
+      <div class="setup-row">
+        <label>プレイ人数
+          <select id="cfg-n">
+            <option value="3">3人</option><option value="4" selected>4人</option><option value="5">5人</option><option value="6">6人</option>
+          </select>
+        </label>
+        <label>生存ラウンド（富豪勝利）
+          <select id="cfg-rounds">
+            <option value="6">6</option><option value="8">8</option><option value="10" selected>10</option><option value="12">12</option><option value="15">15</option>
+          </select>
+        </label>
+        <label>CPU速度
+          <select id="cfg-speed">
+            <option value="400">速い</option><option value="800" selected>普通</option><option value="1300">ゆっくり</option>
+          </select>
+        </label>
+      </div>
+      <div id="seats"></div>
+      <div class="setup-row">
+        <button class="btn ghost" id="btn-random-rich">🎲 富豪をランダムに決める</button>
+        <label class="tog wide"><input type="checkbox" id="cfg-variant"><span>改善案ルールを適用（テキストブック後半の「改善案」）</span></label>
+      </div>
+      <button class="btn big" id="btn-start">ゲーム開始</button>
+      <div class="setup-row links">
+        <button class="btn ghost" data-open="rules">📖 ルール</button>
+        <button class="btn ghost" data-open="gallery">🖼 カード図鑑</button>
+      </div>
+      <p class="hint">人間が2人以上いる場合は「ホットシート」方式：手番ごとに端末を渡してプレイします（秘密の役職・手札は本人にだけ表示）。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ゲーム画面 -->
+<section id="game-wrap" class="hide">
+  <header id="hud">
+    <div class="hud-l"><b class="mini-logo">暗殺ギルド</b><span id="hud-round"></span><span id="hud-phase" class="phase"></span></div>
+    <div class="hud-r"><button class="btn ghost sm" id="btn-rules">📖 ルール</button><button class="btn ghost sm" id="btn-gallery">🖼 図鑑</button></div>
+  </header>
+  <main id="game">
+    <div id="board">
+      <div id="rich-zone" class="zone"></div>
+      <div id="effects"></div>
+      <div id="assassin-zone" class="zone"></div>
+    </div>
+    <aside id="side">
+      <div id="panel"></div>
+      <div class="log-title">📜 記録</div>
+      <div id="log"></div>
+    </aside>
+  </main>
+</section>
+
+<div id="modal" class="overlay"></div>
+<div id="pass" class="overlay"></div>
+<div id="flash" class="overlay clear"></div>
+<div id="info" class="overlay"><div class="ibox"><button class="iclose">✕</button><div class="ibody"></div></div></div>
+<div id="banner"></div>
+<div id="toasts"></div>
+
+<template id="rules-tpl">
+  <h2>暗殺ギルド ルール</h2>
+  <p><b>プレイ人数：</b>3〜6人（1人が<b>富豪</b>、残りが<b>暗殺者</b>）。CPUと一緒に遊ぶことも可能。</p>
+  <h3>勝利条件</h3>
+  <ul>
+    <li><b>暗殺者陣営：</b>富豪のHPを0にする。富豪は直接攻撃できない（狙撃手を除く）。<b>ボディガード撃破 → 富豪撃破</b>の順で攻める。</li>
+    <li><b>富豪陣営：</b>暗殺者の過半数を捕縛する、または規定ラウンド生き延びる。</li>
+  </ul>
+  <h3>準備</h3>
+  <ol>
+    <li>暗殺者は役職カード山札から2枚引き、1枚を秘密の役職として選ぶ（基本は暗殺者 HP5 / ATK1）。</li>
+    <li>暗殺者は武器カードを3枚引き、2枚を選ぶ。</li>
+    <li>富豪（HP5）はボディガードカードを4枚引き2枚を雇う（5人以上は5枚引き3枚）。</li>
+  </ol>
+  <h3>ラウンドの流れ</h3>
+  <p>全暗殺者が順番にアクション → 富豪のアクション。これで1ラウンド。各プレイヤーは必ずアクションを行う。</p>
+  <h3>暗殺者のアクション（1ターン2回）</h3>
+  <ul>
+    <li><b>暗殺：</b>富豪陣営にATK分のダメージ。攻撃用の武器カードを1枚併用できる。<b>痕跡+1</b>。</li>
+    <li><b>武器調達：</b>武器カードを1枚引く。</li>
+    <li><b>隠蔽：</b>武器カードを山札に戻してシャッフルし、戻した枚数だけ痕跡を下げる。</li>
+    <li>補助カード（潜伏・洗浄・強壮剤・内通者・包帯）は自分のターン中いつでも使える（行動を消費しない）。</li>
+  </ul>
+  <h3>富豪のアクション（2回／5人以上は3回）</h3>
+  <ul>
+    <li><b>情報収集：</b>暗殺者1人の痕跡+3。</li>
+    <li><b>闇取引：</b>富豪アクションカードを引き、その場で効果を使う。</li>
+    <li><b>報復：</b>ボディガードの数だけ暗殺者を攻撃（各1ダメージ）。同じ相手でも別々の相手でもよい。</li>
+  </ul>
+  <h3>痕跡ポイント</h3>
+  <p>最大10。<b>痕跡10の暗殺者だけが富豪の報復対象</b>になる。HPが0になった暗殺者は捕縛される。</p>
+  <h3>特殊役職への進化</h3>
+  <p>条件を満たすと役職カードを公開して進化できる。<b>進化後は痕跡を下げる効果がすべて無効</b>になる。</p>
+  <h3>改善案ルール（オプション）</h3>
+  <p>テキストブック後半の「改善案」をまとめて適用します：ボディガードのHP1.5倍／雇える人数＝暗殺者の人数／貴族の威光は全員の行動数−1／ハッカーは山札から引く／内通者は1枚／進化後の痕跡は条件値まで下げられる／ボディガード全滅後も富豪が1回報復できる。</p>
+  <h3>このデジタル版での解釈</h3>
+  <ul>
+    <li>「内通者」：富豪アクション山札の一番上を公開して捨て札にさせる。</li>
+    <li>「潜伏」：次の富豪ターン終了まで自分への攻撃を無効化。</li>
+    <li>ボディガードの能力は富豪のターン中に発動（鷹の目・ギャンブラーはボタンで起動）。</li>
+    <li>爆弾魔・罠士の能力は条件を満たすと自動で発動する。</li>
+    <li>「バカンス」はボディガード全員HP+2、「強化ボディガード」「情報操作」「貴族の威光」は次の暗殺者フェイズに適用。</li>
+  </ul>
+</template>
+
+<script src="js/data.js"></script>
+<script src="js/art.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
