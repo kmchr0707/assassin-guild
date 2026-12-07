@@ -23,6 +23,11 @@
     </div>
     <div id="title-cast"></div>
     <div class="setup">
+      <div class="mode-tabs">
+        <button class="mode-tab on" data-mode="local">📱 この端末で遊ぶ<small>CPU対戦・1台を回して対戦</small></button>
+        <button class="mode-tab" data-mode="online">🌐 オンライン対戦<small>各自のスマホ・PCから参加</small></button>
+      </div>
+      <div id="local-setup">
       <div class="setup-row">
         <label>プレイ人数
           <select id="cfg-n">
@@ -46,11 +51,59 @@
         <label class="tog wide"><input type="checkbox" id="cfg-variant"><span>改善案ルールを適用（テキストブック後半の「改善案」）</span></label>
       </div>
       <button class="btn big" id="btn-start">ゲーム開始</button>
+      <p class="hint">人間が2人以上いる場合は「ホットシート」方式：手番ごとに端末を渡してプレイします（秘密の役職・手札は本人にだけ表示）。</p>
+      </div>
+
+      <div id="online-setup" class="hide">
+        <div id="ol-entry">
+          <label class="ol-namebox">あなたの名前<input type="text" id="ol-name" maxlength="10" placeholder="例：ルーク"></label>
+          <div class="ol-cols">
+            <div class="ol-card">
+              <h4>部屋を作る</h4>
+              <p>ルームコードを友だちに伝えて招待します。</p>
+              <button class="btn" id="ol-create">部屋を作る</button>
+            </div>
+            <div class="ol-card">
+              <h4>部屋に入る</h4>
+              <p>教えてもらった5文字のコードを入力。</p>
+              <div class="ol-join"><input type="text" id="ol-joincode" maxlength="5" placeholder="ABCDE" autocapitalize="characters"><button class="btn" id="ol-join">参加</button></div>
+            </div>
+          </div>
+        </div>
+        <div id="ol-lobby" class="hide">
+          <div class="ol-codebox">ルームコード<b id="ol-code"></b></div>
+          <div class="ol-linkrow"><input type="text" id="ol-link" readonly><button class="btn ghost sm" id="ol-copy">リンクをコピー</button></div>
+          <div class="ol-seathead">参加者 <span id="ol-count"></span></div>
+          <div id="ol-seats"></div>
+          <div id="ol-host-only">
+            <div class="setup-row">
+              <button class="btn ghost sm" id="ol-addcpu">＋ CPUを追加</button>
+              <button class="btn ghost sm" id="ol-random">🎲 富豪をランダムに決める</button>
+            </div>
+            <div class="setup-row">
+              <label>生存ラウンド
+                <select id="ol-rounds"><option value="6">6</option><option value="8">8</option><option value="10" selected>10</option><option value="12">12</option><option value="15">15</option></select>
+              </label>
+              <label>CPU速度
+                <select id="ol-speed"><option value="400">速い</option><option value="800" selected>普通</option><option value="1300">ゆっくり</option></select>
+              </label>
+              <label class="tog wide"><input type="checkbox" id="ol-variant"><span>改善案ルールを適用</span></label>
+            </div>
+            <button class="btn big" id="ol-start" disabled>ゲーム開始</button>
+          </div>
+          <div id="ol-guest-wait" class="hide">
+            <div class="spinner"></div>
+            <p>ホストがゲームを開始するのを待っています…</p>
+            <p class="hint" id="ol-guest-settings"></p>
+          </div>
+        </div>
+        <div id="ol-status" class="ol-status"></div>
+        <p class="hint">ホストの端末がゲームを進行します。ホストはゲーム終了までページを閉じないでください。途中で切断したプレイヤーはCPUが代わりに操作します。</p>
+      </div>
       <div class="setup-row links">
         <button class="btn ghost" data-open="rules">📖 ルール</button>
         <button class="btn ghost" data-open="gallery">🖼 カード図鑑</button>
       </div>
-      <p class="hint">人間が2人以上いる場合は「ホットシート」方式：手番ごとに端末を渡してプレイします（秘密の役職・手札は本人にだけ表示）。</p>
     </div>
   </div>
 </section>
@@ -85,6 +138,8 @@
 <template id="rules-tpl">
   <h2>暗殺ギルド ルール</h2>
   <p><b>プレイ人数：</b>3〜6人（1人が<b>富豪</b>、残りが<b>暗殺者</b>）。CPUと一緒に遊ぶことも可能。</p>
+  <h3>オンライン対戦</h3>
+  <p>タイトル画面の「オンライン対戦」で部屋を作り、5文字のルームコード（または招待リンク）を友だちに送ります。全員そろったらホストが開始します。足りない席はCPUで埋められます。秘密の役職と手札は、それぞれの端末にだけ表示されます。</p>
   <h3>勝利条件</h3>
   <ul>
     <li><b>暗殺者陣営：</b>富豪のHPを0にする。富豪は直接攻撃できない（狙撃手を除く）。<b>ボディガード撃破 → 富豪撃破</b>の順で攻める。</li>
@@ -127,8 +182,10 @@
   </ul>
 </template>
 
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="js/data.js"></script>
 <script src="js/art.js"></script>
 <script src="js/game.js"></script>
+<script src="js/net.js"></script>
 </body>
 </html>

@@ -20,7 +20,7 @@
   //  セットアップ
   // =====================================================================
   function newGame(cfg) {
-    const players = cfg.players.map((p, i) => ({ pid: i, name: p.name, cpu: p.cpu }));
+    const players = cfg.players.map((p, i) => ({ pid: i, name: p.name, cpu: p.cpu, remote: p.remote || null }));
     const richPid = cfg.richSeat;
     const v = cfg.variant;
     const hpMul = v ? 1.5 : 1;
@@ -61,6 +61,10 @@
     const humans = players.filter((p) => !p.cpu);
     G.humanCount = humans.length;
     G.viewer = humans.length === 0 ? 'all' : humans.length === 1 ? humans[0].pid : null;
+    if (cfg.online) {
+      G.online = true;
+      G.viewer = cfg.hostPid;
+    }
   }
 
   const isHuman = (pid) => !G.players[pid].cpu;
@@ -441,6 +445,9 @@
       case 'use':
         await useUtility(a, ch.idx);
         return;
+      case 'cpu':
+        await doAssassinChoice(a, await cpuAssassinStep(a));
+        return;
     }
   }
 
@@ -618,6 +625,9 @@
         fx(`bg-${g.uid}`, '発動', 'reveal');
         return;
       }
+      case 'cpu':
+        await doRichChoice(await cpuRichStep());
+        return;
       case 'gambler': {
         const g = abilityReady('gambler');
         let pid = ch.pid;
@@ -771,7 +781,7 @@
 
   async function focusPlayer(pid) {
     G.activePid = pid;
-    if (G.humanCount <= 1) {
+    if (G.online || G.humanCount <= 1) {
       render();
       return;
     }
@@ -1231,6 +1241,7 @@
     bindPanel();
     // 演出
     const q = G.fxQueue.splice(0);
+    if (G.online && window.NET && NET.isHost) NET.queueState(q);
     for (const f of q) {
       const el = root.querySelector(`[data-fx="${f.target}"]`);
       if (!el) continue;
@@ -1257,6 +1268,13 @@
     return new Promise((res) => (G.pending = res));
   }
   function resolveHuman(ch) {
+    if (window.NET && NET.isClient) {
+      if (G._sent) return;
+      G._sent = true;
+      $('#panel').innerHTML = '<div class="panel-msg"><div class="spinner"></div>送信中…</div>';
+      NET.sendAction(ch);
+      return;
+    }
     if (!G.pending) return;
     const p = G.pending;
     G.pending = null;
@@ -1275,7 +1293,26 @@
     return `<div class="opt ${o.big ? 'big' : ''} ${o.disabled ? 'disabled' : ''}" data-i="${i}">${art}<div class="olabel"><b>${esc(o.label)}</b>${o.note ? `<small>${o.note}</small>` : ''}</div></div>`;
   }
 
-  function choose({ title, desc, options, cancel, wide }) {
+  // 選択の振り分け：オンラインでは手番プレイヤーの端末に問い合わせる
+  function remoteOf(pid) {
+    const p = G.players[pid];
+    return G.online && p && p.remote && !p.cpu ? p.remote : null;
+  }
+  const indexed = (spec) => ({ ...spec, options: spec.options.map((o, i) => ({ ...o, value: i })) });
+  async function choose(spec) {
+    const r = remoteOf(G.activePid);
+    if (!r) return chooseUI(spec);
+    const v = await NET.ask(r, 'single', indexed(spec));
+    return v == null ? null : spec.options[v].value;
+  }
+  async function chooseMulti(spec) {
+    const r = remoteOf(G.activePid);
+    if (!r) return chooseMultiUI(spec);
+    const v = await NET.ask(r, 'multi', indexed(spec));
+    return v == null ? null : v.map((i) => spec.options[i].value);
+  }
+
+  function chooseUI({ title, desc, options, cancel, wide }) {
     return new Promise((res) => {
       const m = $('#modal');
       m.innerHTML = `<div class="mbox ${wide ? 'wide' : ''}"><h3>${esc(title)}</h3>${desc ? `<p>${esc(desc)}</p>` : ''}
@@ -1295,7 +1332,7 @@
     });
   }
 
-  function chooseMulti({ title, desc, options, max, min = 0, noCancel, wide }) {
+  function chooseMultiUI({ title, desc, options, max, min = 0, noCancel, wide }) {
     return new Promise((res) => {
       const m = $('#modal');
       const sel = new Set();
@@ -1348,16 +1385,18 @@
     });
   }
 
-  function showCardFlash(c) {
+  function showCardFlash(c, ms) {
+    if (G.online && window.NET && NET.isHost) NET.broadcast({ t: 'flash', card: c, ms: G.rich.cpu ? Math.max(900, G.speed * 1.6) : 1100 });
     return new Promise((res) => {
       const m = $('#flash');
       m.innerHTML = `<div class="flashcard">${richItemHTML(c)}</div>`;
       m.classList.add('show');
-      setTimeout(() => { m.classList.remove('show'); res(); }, G.rich.cpu ? Math.max(900, G.speed * 1.6) : 1100);
+      setTimeout(() => { m.classList.remove('show'); res(); }, ms || (G.rich.cpu ? Math.max(900, G.speed * 1.6) : 1100));
     });
   }
 
   function banner(text) {
+    if (G && G.online && window.NET && NET.isHost) NET.broadcast({ t: 'banner', text });
     const b = $('#banner');
     b.textContent = text;
     b.classList.remove('show');
@@ -1365,7 +1404,8 @@
     b.classList.add('show');
   }
 
-  function toast(text) {
+  function toast(text, local) {
+    if (!local && G && G.online && window.NET && NET.isHost) NET.broadcast({ t: 'toast', text });
     const t = document.createElement('div');
     t.className = 'toast';
     t.textContent = text;
@@ -1374,6 +1414,7 @@
   }
 
   function showGameOver() {
+    if (G.online && window.NET && NET.isHost) NET.broadcastOver();
     const o = G.over;
     const m = $('#modal');
     const winA = o.winner === 'assassin';
@@ -1457,5 +1498,60 @@
   });
 
   // テスト用
+  // オンライン対戦用の窓口
+  function startGame(cfg) {
+    $('#title').classList.add('hide');
+    $('#game-wrap').classList.remove('hide');
+    newGame(cfg);
+    render();
+    runGame();
+  }
+  function setClientState(s, fxq) {
+    const prevActive = G && G.activePid;
+    const prevPhase = G && G.phase;
+    G = s;
+    G.fxQueue = fxq || [];
+    $('#title').classList.add('hide');
+    $('#game-wrap').classList.remove('hide');
+    render();
+    const mine = G.activePid === G.viewer && (G.phase === 'assassin' || G.phase === 'rich');
+    if (mine && (prevActive !== G.activePid || prevPhase !== G.phase)) {
+      toast('あなたの番です', true);
+      if (navigator.vibrate) try { navigator.vibrate(120); } catch (e) {}
+    }
+  }
+  function dropToCpu(pid) {
+    if (!G || G.over) return;
+    const p = G.players[pid];
+    if (!p || p.cpu) return;
+    p.cpu = true;
+    p.remote = null;
+    const a = G.assassins.find((x) => x.pid === pid);
+    if (a) a.cpu = true;
+    if (G.rich.pid === pid) G.rich.cpu = true;
+    log(`📡 ${esc(p.name)}の接続が切れたため、CPUが代わりに操作します`, 'sys');
+    toast(`${p.name} の接続が切れました（CPUが代行）`);
+    if (G.pending && G.activePid === pid) resolveHuman({ t: 'cpu' });
+    render();
+  }
+  function snapshotFor(pid) {
+    const s = JSON.parse(JSON.stringify({ ...G, pending: null, fxQueue: [], log: G.log.slice(-120) }));
+    s.viewer = pid;
+    s.wDeck = s.wDeck.map(() => 0);
+    s.rDeck = s.rDeck.map(() => 0);
+    if (G.phase !== 'over') {
+      for (const a of s.assassins) {
+        if (a.pid === pid) continue;
+        a.hand = a.hand.map(() => 'x');
+        if (!a.revealed) a.role = null;
+      }
+    }
+    return s;
+  }
+  window.AGI = {
+    startGame, setClientState, dropToCpu, snapshotFor, chooseUI, chooseMultiUI, showGameOver,
+    toast: (t) => toast(t, true), banner: (t) => { const b = $('#banner'); b.textContent = t; b.classList.remove('show'); void b.offsetWidth; b.classList.add('show'); },
+    flash: (c, ms) => showCardFlash(c, ms), esc, get G() { return G; }, DEFAULT_NAMES,
+  };
   window.__AG = { get G() { return G; } };
 })();
