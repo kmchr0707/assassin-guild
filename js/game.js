@@ -1299,16 +1299,19 @@
     return G.online && p && p.remote && !p.cpu ? p.remote : null;
   }
   const indexed = (spec) => ({ ...spec, options: spec.options.map((o, i) => ({ ...o, value: i })) });
+  // 選択の途中で切断した席の続きは自動で埋める（ホストの画面に他人の選択肢を出さない）
+  const isAbsent = (pid) => G.online && pid !== G.cfg.hostPid && !remoteOf(pid);
+  async function askActive(kind, spec) {
+    return isAbsent(G.activePid) ? NET.fallback(kind, indexed(spec)) : NET.ask(remoteOf(G.activePid), kind, indexed(spec));
+  }
   async function choose(spec) {
-    const r = remoteOf(G.activePid);
-    if (!r) return chooseUI(spec);
-    const v = await NET.ask(r, 'single', indexed(spec));
+    if (!remoteOf(G.activePid) && !isAbsent(G.activePid)) return chooseUI(spec);
+    const v = await askActive('single', spec);
     return v == null ? null : spec.options[v].value;
   }
   async function chooseMulti(spec) {
-    const r = remoteOf(G.activePid);
-    if (!r) return chooseMultiUI(spec);
-    const v = await NET.ask(r, 'multi', indexed(spec));
+    if (!remoteOf(G.activePid) && !isAbsent(G.activePid)) return chooseMultiUI(spec);
+    const v = await askActive('multi', spec);
     return v == null ? null : v.map((i) => spec.options[i].value);
   }
 
@@ -1520,15 +1523,29 @@
       if (navigator.vibrate) try { navigator.vibrate(120); } catch (e) {}
     }
   }
+  function setCpu(pid, cpu) {
+    G.players[pid].cpu = cpu;
+    const a = G.assassins.find((x) => x.pid === pid);
+    if (a) a.cpu = cpu;
+    if (G.rich.pid === pid) G.rich.cpu = cpu;
+  }
+  // 復帰したゲストに席を返す。CPUが行動中なら、その行動が終わった次から本人の操作になる
+  function restorePlayer(pid, remote) {
+    const p = G.players[pid];
+    const wasCpu = p.cpu;
+    p.remote = remote;
+    if (G.over || !wasCpu) return;
+    setCpu(pid, false);
+    log(`📡 ${esc(p.name)}が復帰しました`, 'sys');
+    toast(`${p.name} が復帰しました`);
+    render();
+  }
   function dropToCpu(pid) {
     if (!G || G.over) return;
     const p = G.players[pid];
     if (!p || p.cpu) return;
-    p.cpu = true;
     p.remote = null;
-    const a = G.assassins.find((x) => x.pid === pid);
-    if (a) a.cpu = true;
-    if (G.rich.pid === pid) G.rich.cpu = true;
+    setCpu(pid, true);
     log(`📡 ${esc(p.name)}の接続が切れたため、CPUが代わりに操作します`, 'sys');
     toast(`${p.name} の接続が切れました（CPUが代行）`);
     if (G.pending && G.activePid === pid) resolveHuman({ t: 'cpu' });
@@ -1537,6 +1554,7 @@
   function snapshotFor(pid) {
     const s = JSON.parse(JSON.stringify({ ...G, pending: null, fxQueue: [], log: G.log.slice(-120) }));
     s.viewer = pid;
+    for (const p of [...s.players, ...s.cfg.players]) p.remote = null; // 接続先IDは他人に知らせない
     s.wDeck = s.wDeck.map(() => 0);
     s.rDeck = s.rDeck.map(() => 0);
     if (G.phase !== 'over') {
@@ -1549,7 +1567,7 @@
     return s;
   }
   window.AGI = {
-    startGame, setClientState, dropToCpu, snapshotFor, chooseUI, chooseMultiUI, showGameOver,
+    startGame, setClientState, dropToCpu, restorePlayer, snapshotFor, chooseUI, chooseMultiUI, showGameOver,
     toast: (t) => toast(t, true), banner: (t) => { const b = $('#banner'); b.textContent = t; b.classList.remove('show'); void b.offsetWidth; b.classList.add('show'); },
     flash: (c, ms) => showCardFlash(c, ms), esc, get G() { return G; }, DEFAULT_NAMES,
   };
