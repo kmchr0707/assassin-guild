@@ -57,6 +57,11 @@
       <div id="online-setup" class="hide">
         <div id="ol-entry">
           <label class="ol-namebox">あなたの名前<input type="text" id="ol-name" maxlength="10" placeholder="例：ルーク"></label>
+          <div id="ol-resume" class="ol-card ol-resume hide">
+            <h4>対戦に戻る</h4>
+            <p>前回参加したルーム <b id="ol-resume-code"></b> が続いていれば、元の席に戻れます。</p>
+            <button class="btn" id="ol-resume-btn">元の席に戻る</button>
+          </div>
           <div class="ol-cols">
             <div class="ol-card">
               <h4>部屋を作る</h4>
@@ -98,7 +103,7 @@
           </div>
         </div>
         <div id="ol-status" class="ol-status"></div>
-        <p class="hint">ホストの端末がゲームを進行します。ホストはゲーム終了までページを閉じないでください。途中で切断したプレイヤーはCPUが代わりに操作します。</p>
+        <p class="hint">ホストの端末がゲームを進行します。ホストはゲーム終了までページを閉じないでください。途中で切断したプレイヤーはCPUが代わりに操作し、同じ端末・同じブラウザで入り直すと元の席に戻れます。</p>
       </div>
       <div class="setup-row links">
         <button class="btn ghost" data-open="rules">📖 ルール</button>
@@ -139,7 +144,7 @@
   <h2>暗殺ギルド ルール</h2>
   <p><b>プレイ人数：</b>3〜6人（1人が<b>富豪</b>、残りが<b>暗殺者</b>）。CPUと一緒に遊ぶことも可能。</p>
   <h3>オンライン対戦</h3>
-  <p>タイトル画面の「オンライン対戦」で部屋を作り、5文字のルームコード（または招待リンク）を友だちに送ります。全員そろったらホストが開始します。足りない席はCPUで埋められます。秘密の役職と手札は、それぞれの端末にだけ表示されます。</p>
+  <p>タイトル画面の「オンライン対戦」で部屋を作り、5文字のルームコード（または招待リンク）を友だちに送ります。全員そろったらホストが開始します。足りない席はCPUで埋められます。秘密の役職と手札は、それぞれの端末にだけ表示されます。対戦中に接続が切れても、同じ端末・同じブラウザで同じルームに入り直せば元の席に戻れます（それまではCPUが代行）。</p>
   <h3>勝利条件</h3>
   <ul>
     <li><b>暗殺者陣営：</b>富豪のHPを0にする。富豪は直接攻撃できない（狙撃手を除く）。<b>ボディガード撃破 → 富豪撃破</b>の順で攻める。</li>

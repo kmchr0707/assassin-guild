@@ -19,6 +19,8 @@
     askSeq: 0,
     fxBuf: [],
     timer: null,
+    retry: 0, // 自動再接続の回数（ゲスト側）
+    retryTimer: null,
   };
   window.NET = NET;
 
@@ -35,10 +37,43 @@
     }
     return o;
   }
+  // 圏外やブラウザの強制終了では PeerJS が close を出さないことがあるため、通信の失敗を見て自分で閉じる
+  function closeOnFailure(conn) {
+    const pc = conn.peerConnection;
+    if (pc) pc.addEventListener('connectionstatechange', () => { if (pc.connectionState === 'failed') conn.close(); });
+  }
   function randomCode() {
     let s = '';
     for (let i = 0; i < 5; i++) s += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
     return s;
+  }
+  // 席の合言葉：ホストが席ごとに発行し、その席のゲストにだけ渡す。復帰時の本人確認に使う
+  function newToken() {
+    return [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  const SEAT_KEY = 'ag-seat';
+  const SEAT_TTL = 12 * 60 * 60 * 1000;
+  // 同じブラウザの別タブと席が入れ替わらないよう、タブごとの保存（sessionStorage）を優先する
+  function saveSeat(seat) {
+    const v = JSON.stringify({ ...seat, at: Date.now() });
+    for (const k of ['sessionStorage', 'localStorage']) try { window[k].setItem(SEAT_KEY, v); } catch (e) {}
+  }
+  function loadSeat() {
+    for (const k of ['sessionStorage', 'localStorage']) {
+      try {
+        const s = JSON.parse(window[k].getItem(SEAT_KEY));
+        if (s && s.code && s.token && Date.now() - s.at < SEAT_TTL) return s;
+      } catch (e) {}
+    }
+    return null;
+  }
+  function clearSeat(token) {
+    for (const k of ['sessionStorage', 'localStorage']) {
+      try {
+        const s = JSON.parse(window[k].getItem(SEAT_KEY));
+        if (s && s.token === token) window[k].removeItem(SEAT_KEY);
+      } catch (e) {}
+    }
   }
   function status(msg, bad) {
     const el = $('#ol-status');
@@ -74,30 +109,20 @@
       status('通信エラー：' + (e.type || e.message), true);
     });
     peer.on('connection', (conn) => {
-      conn.on('open', () => {
-        if (NET.started || NET.seats.length >= MAX) {
-          conn.send({ t: 'reject', reason: NET.started ? 'ゲームはすでに始まっています' : '満員です（最大6人）' });
-          setTimeout(() => conn.close(), 500);
-          return;
-        }
-        NET.conns.set(conn.peer, conn);
-      });
+      // 名乗り（hello）が通るまでは NET.conns に入れず、何も送らない
+      const timer = setTimeout(() => { if (NET.conns.get(conn.peer) !== conn) conn.close(); }, 15000);
+      conn.on('open', () => closeOnFailure(conn));
       conn.on('data', (m) => onHostMessage(conn, m));
-      conn.on('close', () => onGuestLeft(conn.peer));
-      conn.on('error', () => onGuestLeft(conn.peer));
+      conn.on('close', () => { clearTimeout(timer); onGuestLeft(conn); });
+      conn.on('error', () => { onGuestLeft(conn); conn.close(); }); // 閉じればゲスト側が再接続を始める
     });
     peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); });
   }
 
   function onHostMessage(conn, m) {
     if (!m || typeof m !== 'object') return;
-    if (m.t === 'hello') {
-      if (NET.started || NET.seats.some((s) => s.peer === conn.peer)) return;
-      NET.seats.push({ name: String(m.name || 'ゲスト').slice(0, 10), kind: 'remote', peer: conn.peer });
-      renderLobby();
-      broadcastLobby();
-      return;
-    }
+    if (m.t === 'hello') return onHello(conn, m);
+    if (NET.conns.get(conn.peer) !== conn) return;
     if (m.t === 'action') {
       const G = AGI.G;
       const seat = pidOf(conn.peer);
@@ -115,7 +140,57 @@
     }
   }
 
-  function onGuestLeft(peerId) {
+  function reject(conn, reason) {
+    conn.send({ t: 'reject', reason });
+    setTimeout(() => conn.close(), 500);
+  }
+
+  function onHello(conn, m) {
+    if (NET.conns.get(conn.peer)) return;
+    const pid = typeof m.token === 'string' ? NET.seats.findIndex((s) => s.kind === 'remote' && s.token === m.token) : -1;
+    if (pid >= 0) return onRejoin(conn, pid);
+    if (NET.started) return reject(conn, 'ゲームはすでに始まっています');
+    if (NET.seats.length >= MAX) return reject(conn, '満員です（最大6人）');
+    const token = newToken();
+    NET.conns.set(conn.peer, conn);
+    NET.seats.push({ name: String(m.name || 'ゲスト').slice(0, 10), kind: 'remote', peer: conn.peer, token });
+    conn.send({ t: 'seat', token });
+    renderLobby();
+    broadcastLobby();
+  }
+
+  // 合言葉が一致したゲストを元の席に戻す
+  function onRejoin(conn, pid) {
+    const seat = NET.seats[pid];
+    const oldPeer = seat.peer;
+    const old = NET.conns.get(oldPeer);
+    // 切断にまだ気づいていない古い接続や、別タブの接続は閉じて置き換える
+    NET.conns.delete(oldPeer);
+    if (old) {
+      if (old.open) old.send({ t: 'replaced' });
+      setTimeout(() => old.close(), 500);
+    }
+    seat.peer = conn.peer;
+    NET.conns.set(conn.peer, conn);
+    if (!NET.started) {
+      broadcastLobby();
+      return;
+    }
+    conn.send({ t: 'start', pid });
+    AGI.restorePlayer(pid, conn.peer);
+    NET.flush();
+    // 回答待ちの選択が残っていれば、新しい接続に出し直す
+    for (const [id, a] of NET.asks) {
+      if (a.peer !== oldPeer) continue;
+      a.peer = conn.peer;
+      conn.send({ t: 'ask', id, kind: a.kind, spec: a.spec });
+    }
+    if (AGI.G.phase === 'over') conn.send({ t: 'over' });
+  }
+
+  function onGuestLeft(conn) {
+    const peerId = conn.peer;
+    if (NET.conns.get(peerId) !== conn) return; // 未確認の接続、または復帰で置き換え済み
     NET.conns.delete(peerId);
     if (!NET.started) {
       NET.seats = NET.seats.filter((s) => s.peer !== peerId);
@@ -124,7 +199,7 @@
       broadcastLobby();
       return;
     }
-    // 対戦中：待っている選択を自動で埋め、以降はCPUが代行
+    // 対戦中：待っている選択を自動で埋め、本人が復帰するまでCPUが代行
     for (const [id, a] of NET.asks) {
       if (a.peer !== peerId) continue;
       NET.asks.delete(id);
@@ -139,6 +214,8 @@
     if (kind === 'single') return spec.cancel ? null : ok[0];
     return ok.slice(0, spec.min || 0);
   }
+
+  NET.fallback = fallback;
 
   function pidOf(peerId) {
     const G = AGI.G;
@@ -209,47 +286,106 @@
     code = code.trim().toUpperCase();
     if (!/^[A-Z0-9]{5}$/.test(code)) return status('ルームコードは5文字です', true);
     status('接続中…');
+    NET.retry = 0;
+    connect(code);
+  }
+
+  function connect(code) {
+    clearTimeout(NET.retryTimer);
+    const prev = NET.peer;
+    NET.host = null;
     const peer = new Peer(peerOptions());
     NET.peer = peer;
-    peer.on('error', (e) => status(e.type === 'peer-unavailable' ? 'その部屋は見つかりませんでした' : '通信エラー：' + (e.type || e.message), true));
+    if (prev) prev.destroy();
+    let done = false;
+    const fail = (msg) => {
+      if (NET.peer !== peer || done) return;
+      done = true;
+      if (NET.started) lostConnection();
+      else status(msg, true);
+    };
+    // 対戦中の再接続では、応答がなければ見切って次を試す
+    if (NET.started) setTimeout(() => { if (!NET.host || !NET.host.open) fail(); }, 12000);
+    peer.on('error', (e) => {
+      if (NET.host && NET.host.open) return; // 対戦の通信はつながっている
+      fail(e.type === 'peer-unavailable' ? 'その部屋は見つかりませんでした' : '通信エラー：' + (e.type || e.message));
+    });
     peer.on('open', () => {
+      if (NET.peer !== peer || NET.host) return;
       const conn = peer.connect(PREFIX + code, { reliable: true });
       NET.host = conn;
       conn.on('open', () => {
+        if (NET.host !== conn) return;
+        clearTimeout(NET.retryTimer);
+        done = false;
+        closeOnFailure(conn);
         NET.isClient = true;
         NET.code = code;
-        conn.send({ t: 'hello', name: myName() });
-        status('');
-        showLobby();
+        const seat = loadSeat();
+        conn.send({ t: 'hello', name: myName(), token: seat && seat.code === code ? seat.token : undefined });
       });
-      conn.on('data', onClientMessage);
+      conn.on('data', (m) => { if (NET.host === conn) onClientMessage(m); });
       conn.on('close', () => {
-        AGI.toast('ホストとの接続が切れました');
+        if (NET.host !== conn || NET.closed) return;
+        if (NET.started) return fail();
         status('ホストとの接続が切れました', true);
-        const G = AGI.G;
-        if (G && G.phase !== 'over') {
-          const p = $('#panel');
-          if (p) p.innerHTML = '<div class="panel-msg">ホストとの接続が切れました。<br>タイトルに戻って入り直してください。</div>';
-        }
       });
     });
+  }
+
+  function gamePanel(html) {
+    $('#modal').classList.remove('show');
+    $('#panel').innerHTML = `<div class="panel-msg">${html}</div>`;
+  }
+
+  // 対戦中に切れたとき：しばらく自動でつなぎ直し、だめならボタンを出す
+  const RETRY_MAX = 12;
+  function lostConnection() {
+    const G = AGI.G;
+    if (G && G.phase === 'over') return;
+    if (NET.retry === 0) AGI.toast('ホストとの接続が切れました');
+    if (NET.retry < RETRY_MAX) {
+      NET.retry++;
+      gamePanel(`<div class="spinner"></div>接続が切れました。元の席に戻るため再接続しています…（${NET.retry}/${RETRY_MAX}）<br>その間はCPUが代わりに操作します。`);
+      NET.retryTimer = setTimeout(() => connect(NET.code), Math.min(1000 * NET.retry, 5000));
+      return;
+    }
+    gamePanel('ホストに接続できませんでした。<br><button class="btn" id="ol-retry">もう一度つなぐ</button>');
+    $('#ol-retry').onclick = () => { NET.retry = 0; lostConnection(); };
   }
 
   async function onClientMessage(m) {
     if (!m || typeof m !== 'object') return;
     switch (m.t) {
       case 'reject':
-        status(m.reason, true);
+        NET.closed = true;
+        if (NET.started) gamePanel(`元の席に戻れませんでした。<br>${esc(m.reason)}`);
+        else {
+          status(m.reason, true);
+          NET.host = null;
+          NET.closed = false;
+        }
+        break;
+      case 'replaced':
+        NET.closed = true;
+        gamePanel('この席は別の画面で開かれました。<br>そちらで続けてください。');
+        status('この席は別の画面で開かれました', true);
+        break;
+      case 'seat':
+        saveSeat({ code: NET.code, token: m.token });
         break;
       case 'lobby':
         NET.seats = m.seats;
         NET.rich = m.rich;
         NET.remoteSettings = m.settings;
-        renderLobby();
+        if ($('#ol-lobby').classList.contains('hide')) status('');
+        showLobby();
         break;
       case 'start':
         NET.myPid = m.pid;
         NET.started = true;
+        NET.retry = 0;
+        $('#modal').classList.remove('show'); // 切断前の選択画面が残っていれば閉じる
         $('#title').classList.add('hide');
         $('#game-wrap').classList.remove('hide');
         break;
@@ -259,7 +395,7 @@
       case 'ask': {
         const ui = m.kind === 'single' ? AGI.chooseUI : AGI.chooseMultiUI;
         const v = await ui(m.spec);
-        NET.host.send({ t: 'chosen', id: m.id, v });
+        if (NET.host && NET.host.open) NET.host.send({ t: 'chosen', id: m.id, v });
         break;
       }
       case 'toast':
@@ -271,9 +407,12 @@
       case 'flash':
         AGI.flash(m.card, m.ms);
         break;
-      case 'over':
+      case 'over': {
+        const seat = loadSeat();
+        if (seat && seat.code === NET.code) clearSeat(seat.token);
         AGI.showGameOver();
         break;
+      }
     }
   }
   NET.sendAction = (ch) => {
@@ -347,6 +486,12 @@
     $('#ol-name').onchange = () => { try { localStorage.setItem('ag-name', $('#ol-name').value); } catch (e) {} };
     $('#ol-create').onclick = () => { if (!$('#ol-name').value.trim()) return status('名前を入力してください', true); createRoom(); };
     $('#ol-join').onclick = () => { if (!$('#ol-name').value.trim()) return status('名前を入力してください', true); joinRoom($('#ol-joincode').value); };
+    const seat = loadSeat();
+    if (seat) {
+      $('#ol-resume').classList.remove('hide');
+      $('#ol-resume-code').textContent = seat.code;
+      $('#ol-resume-btn').onclick = () => joinRoom(seat.code);
+    }
     $('#ol-addcpu').onclick = () => {
       if (NET.seats.length >= MAX) return;
       const used = new Set(NET.seats.map((s) => s.name));
